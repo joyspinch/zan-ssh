@@ -212,6 +212,7 @@ public class SshHostKey {
             return false;
         }
         // ECDSA 验签要 DER 编码的签名，这里把 SSH 的 (r, s) 装回 DER。
+        if (rBytes == null || sBytes == null) { return false; }
         string rStr = rBytes;
         string sStr = sBytes;
         BigInt rv = BigInt.FromBytesBE(rStr, rBytes.Length);
