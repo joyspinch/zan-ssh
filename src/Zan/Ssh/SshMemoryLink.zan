@@ -14,8 +14,8 @@ public class SshMemoryLink {
     public SshMemoryPipe serverEnd;
 
     public SshMemoryLink() {
-        BlockingQueue<byte[]> toClient = new BlockingQueue<byte[]>();
-        BlockingQueue<byte[]> toServer = new BlockingQueue<byte[]>();
+        BlockingQueue<SshPipeChunk> toClient = new BlockingQueue<SshPipeChunk>();
+        BlockingQueue<SshPipeChunk> toServer = new BlockingQueue<SshPipeChunk>();
         this.clientEnd = new SshMemoryPipe(toClient, toServer);
         this.serverEnd = new SshMemoryPipe(toServer, toClient);
     }

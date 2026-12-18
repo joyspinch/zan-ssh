@@ -6,6 +6,16 @@ using System.Threading;
 
 namespace Zan.Ssh;
 
+// 不可变管道分片，用于跨线程安全入队。
+[ThreadSafe]
+public class SshPipeChunk {
+    public readonly byte[] Bytes;
+
+    public SshPipeChunk(byte[] bytes) {
+        this.Bytes = bytes;
+    }
+}
+
 // 内存管道的一端（测试与回放用）。
 //
 // 两个端点各有一个**入站队列**和一个**出站队列**：A 端写进 B 端的入站队列，
@@ -13,16 +23,16 @@ namespace Zan.Ssh;
 // 写满一包就唤醒。
 public class SshMemoryPipe : SshBytePipe {
     // 别人写给我、我从这里读。
-    private BlockingQueue<byte[]> inbox;
+    private BlockingQueue<SshPipeChunk> inbox;
     // 我写给别人、别人从那里读。
-    private BlockingQueue<byte[]> outbox;
+    private BlockingQueue<SshPipeChunk> outbox;
     // 还没读完的半包。
     private byte[] pending;
     private int pendingLen;
     private int pendingPos;
     private bool closed;
 
-    public SshMemoryPipe(BlockingQueue<byte[]> inbox, BlockingQueue<byte[]> outbox) {
+    public SshMemoryPipe(BlockingQueue<SshPipeChunk> inbox, BlockingQueue<SshPipeChunk> outbox) {
         this.inbox = inbox;
         this.outbox = outbox;
         this.pending = null;
@@ -36,7 +46,7 @@ public class SshMemoryPipe : SshBytePipe {
         SshBytePipe.CheckBufferSlice(data, offset, count);
         byte[] copy = new byte[count];
         NativeMemory.Copy((nint)copy, (nint)data + offset, count);
-        this.outbox.Enqueue(copy);
+        this.outbox.Enqueue(new SshPipeChunk(copy));
         return count;
     }
 
@@ -45,10 +55,10 @@ public class SshMemoryPipe : SshBytePipe {
         SshBytePipe.CheckBufferSlice(data, offset, count);
         if (count == 0) { return 0; }
         if (this.pending == null || this.pendingPos >= this.pendingLen) {
-            byte[] chunk = this.inbox.Dequeue();
-            if (chunk == null) { return 0; }
-            this.pending = chunk;
-            this.pendingLen = chunk.Length;
+            SshPipeChunk chunk = this.inbox.Dequeue();
+            if (chunk == null || chunk.Bytes == null) { return 0; }
+            this.pending = chunk.Bytes;
+            this.pendingLen = this.pending.Length;
             this.pendingPos = 0;
         }
         int n = this.pendingLen - this.pendingPos;
