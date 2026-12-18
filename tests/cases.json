@@ -1,0 +1,12 @@
+{
+  "ssh_transport": {
+    "arc": true,
+    "out": "tests/conformance/ssh_transport.out",
+    "src": "tests/conformance/ssh_transport.zan"
+  },
+  "ssh_ws_lexer_round11": {
+    "arc": true,
+    "out": "tests/conformance/ssh_ws_lexer_round11.out",
+    "src": "tests/conformance/ssh_ws_lexer_round11.zan"
+  }
+}
