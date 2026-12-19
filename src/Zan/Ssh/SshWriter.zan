@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Interop;
 using System.Text;
 
 namespace Zan.Ssh;
@@ -60,7 +59,7 @@ public class SshWriter {
         }
         byte[] next = new byte[(int)cap];
         if (this.len > 0) {
-            NativeMemory.Copy((nint)next, (nint)this.buf, this.len);
+            Buffer.BlockCopy(this.buf, 0, next, 0, this.len);
         }
         this.buf = next;
     }
@@ -106,7 +105,7 @@ public class SshWriter {
     public void WriteRaw(byte[] data, int offset, int count) {
         if (data == null || count <= 0) { return; }
         this.Ensure(count);
-        NativeMemory.Copy((nint)this.buf + this.len, (nint)data + offset, count);
+        Buffer.BlockCopy(data, offset, this.buf, this.len, count);
         this.len = this.len + count;
     }
 
@@ -187,7 +186,7 @@ public class SshWriter {
     public byte[] ToArray() {
         byte[] outb = new byte[this.len];
         if (this.len > 0) {
-            NativeMemory.Copy((nint)outb, (nint)this.buf, this.len);
+            Buffer.BlockCopy(this.buf, 0, outb, 0, this.len);
         }
         return outb;
     }

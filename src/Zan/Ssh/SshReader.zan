@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Interop;
 using System.Text;
 
 namespace Zan.Ssh;
@@ -103,7 +102,7 @@ public class SshReader {
         this.Need(count);
         byte[] outb = new byte[count];
         if (count > 0) {
-            NativeMemory.Copy((nint)outb, (nint)this.data + this.pos, count);
+            Buffer.BlockCopy(this.data, this.pos, outb, 0, count);
         }
         this.pos = this.pos + count;
         return outb;
@@ -162,7 +161,7 @@ public class SshReader {
         int outLen = raw.Length - start;
         byte[] outb = new byte[outLen];
         if (outLen > 0) {
-            NativeMemory.Copy((nint)outb, (nint)raw + (nint)start, outLen);
+            Buffer.BlockCopy(raw, start, outb, 0, outLen);
         }
         return outb;
     }

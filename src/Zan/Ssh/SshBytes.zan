@@ -1,5 +1,4 @@
 using System;
-using System.Interop;
 
 namespace Zan.Ssh;
 
@@ -28,8 +27,8 @@ public class SshBytes {
         int na = a == null ? 0 : a.Length;
         int nb = b == null ? 0 : b.Length;
         byte[] outb = new byte[na + nb];
-        if (na > 0) { NativeMemory.Copy((nint)outb, (nint)a, na); }
-        if (nb > 0) { NativeMemory.Copy((nint)outb + (nint)na, (nint)b, nb); }
+        if (na > 0) { Buffer.BlockCopy(a, 0, outb, 0, na); }
+        if (nb > 0) { Buffer.BlockCopy(b, 0, outb, na, nb); }
         return outb;
     }
 
@@ -39,9 +38,9 @@ public class SshBytes {
         int nb = b == null ? 0 : b.Length;
         int nc = c == null ? 0 : c.Length;
         byte[] outb = new byte[na + nb + nc];
-        if (na > 0) { NativeMemory.Copy((nint)outb, (nint)a, na); }
-        if (nb > 0) { NativeMemory.Copy((nint)outb + (nint)na, (nint)b, nb); }
-        if (nc > 0) { NativeMemory.Copy((nint)outb + (nint)(na + nb), (nint)c, nc); }
+        if (na > 0) { Buffer.BlockCopy(a, 0, outb, 0, na); }
+        if (nb > 0) { Buffer.BlockCopy(b, 0, outb, na, nb); }
+        if (nc > 0) { Buffer.BlockCopy(c, 0, outb, na + nb, nc); }
         return outb;
     }
 
@@ -57,7 +56,7 @@ public class SshBytes {
         for (int i = 0; i < parts.Length; i = i + 1) {
             byte[] one = parts[i];
             if (one == null || one.Length == 0) { continue; }
-            NativeMemory.Copy((nint)outb + (nint)at, (nint)one, one.Length);
+            Buffer.BlockCopy(one, 0, outb, at, one.Length);
             at = at + one.Length;
         }
         return outb;

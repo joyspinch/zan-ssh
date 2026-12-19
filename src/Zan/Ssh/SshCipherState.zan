@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Interop;
 using Zan.Security.Cryptography;
 
 namespace Zan.Ssh;
@@ -36,12 +35,12 @@ public class SshCipherState {
         this.fixedIv = new byte[4];
         this.counterSeed = new byte[8];
         this.ivBuf = new byte[12];
-        NativeMemory.Copy((nint)this.fixedIv, (nint)ivBytes, 4);
-        NativeMemory.Copy((nint)this.ivBuf, (nint)ivBytes, 4);
-        NativeMemory.Copy((nint)this.counterSeed, (nint)ivBytes + 4, 8);
+        Buffer.BlockCopy(ivBytes, 0, this.fixedIv, 0, 4);
+        Buffer.BlockCopy(ivBytes, 0, this.ivBuf, 0, 4);
+        Buffer.BlockCopy(ivBytes, 4, this.counterSeed, 0, 8);
         this.counter = 0;
         this.gcmCtx = new byte[512];
-        this.gcmHwReady = NativeMemory.AesGcmInit(this.gcmCtx, 512L, keyBytes, keyBytes.Length * 8) == 0L;
+        this.gcmHwReady = Buffer.AesGcmInitHardware(this.gcmCtx, keyBytes, keyBytes.Length * 8) == 0L;
     }
 
     private byte[] FillNextIv() {
@@ -65,11 +64,11 @@ public class SshCipherState {
     }
 
     public void Clear() {
-        if (this.key != null) { NativeMemory.Fill((nint)this.key, 0, this.key.Length); this.key = null; }
-        if (this.fixedIv != null) { NativeMemory.Fill((nint)this.fixedIv, 0, this.fixedIv.Length); this.fixedIv = null; }
-        if (this.counterSeed != null) { NativeMemory.Fill((nint)this.counterSeed, 0, this.counterSeed.Length); this.counterSeed = null; }
-        if (this.gcmCtx != null) { NativeMemory.Fill((nint)this.gcmCtx, 0, this.gcmCtx.Length); this.gcmCtx = null; }
-        if (this.ivBuf != null) { NativeMemory.Fill((nint)this.ivBuf, 0, this.ivBuf.Length); this.ivBuf = null; }
+        if (this.key != null) { Buffer.Fill(this.key, 0, this.key.Length, (byte)0); this.key = null; }
+        if (this.fixedIv != null) { Buffer.Fill(this.fixedIv, 0, this.fixedIv.Length, (byte)0); this.fixedIv = null; }
+        if (this.counterSeed != null) { Buffer.Fill(this.counterSeed, 0, this.counterSeed.Length, (byte)0); this.counterSeed = null; }
+        if (this.gcmCtx != null) { Buffer.Fill(this.gcmCtx, 0, this.gcmCtx.Length, (byte)0); this.gcmCtx = null; }
+        if (this.ivBuf != null) { Buffer.Fill(this.ivBuf, 0, this.ivBuf.Length, (byte)0); this.ivBuf = null; }
         this.gcmHwReady = false;
         this.counter = 0;
     }
@@ -89,10 +88,8 @@ public class SshCipherState {
         int aadLen = aad != null ? aad.Length : 0;
         if (this.gcmHwReady) {
             byte[] outBuf = new byte[ptLen + 16];
-            nint aadPtr = aadLen > 0 ? (nint)aad : (nint)0;
-            nint ptPtr = ptLen > 0 ? (nint)plaintext : (nint)0;
-            long hwRes = NativeMemory.AesGcmEncryptCtx(this.gcmCtx, iv, aadPtr, (long)aadLen,
-                ptPtr, (long)ptLen, (nint)outBuf, (nint)outBuf + (nint)ptLen);
+            long hwRes = Buffer.AesGcmEncryptCtxHardware(this.gcmCtx, iv, aad, 0, aadLen,
+                plaintext, 0, ptLen, outBuf, 0, outBuf, ptLen);
             if (hwRes >= 0) {
                 return outBuf;
             }
@@ -117,9 +114,8 @@ public class SshCipherState {
         wire[2] = (byte)((ptLen >> 8) & 255);
         wire[3] = (byte)(ptLen & 255);
         if (this.gcmHwReady) {
-            nint ptPtr = ptLen > 0 ? (nint)plaintext : (nint)0;
-            long hwRes = NativeMemory.AesGcmEncryptCtx(this.gcmCtx, iv, (nint)wire, 4L,
-                ptPtr, (long)ptLen, (nint)wire + 4, (nint)wire + 4 + (nint)ptLen);
+            long hwRes = Buffer.AesGcmEncryptCtxHardware(this.gcmCtx, iv, wire, 0, 4,
+                plaintext, 0, ptLen, wire, 4, wire, 4 + ptLen);
             if (hwRes >= 0) {
                 return wire;
             }
@@ -130,8 +126,8 @@ public class SshCipherState {
         if (ct == null) {
             throw new SshException(SshError.Internal, "AES-GCM encryption failed");
         }
-        if (ptLen > 0) { NativeMemory.Copy((nint)wire + 4, (nint)ct, ptLen); }
-        NativeMemory.Copy((nint)wire + 4 + (nint)ptLen, (nint)tag, 16);
+        if (ptLen > 0) { Buffer.BlockCopy(ct, 0, wire, 4, ptLen); }
+        Buffer.BlockCopy(tag, 0, wire, 4 + ptLen, 16);
         return wire;
     }
 
@@ -144,10 +140,8 @@ public class SshCipherState {
         int aadLen = aad != null ? aad.Length : 0;
         if (this.gcmHwReady) {
             byte[] plainHw = new byte[ctLen];
-            nint aadPtr = aadLen > 0 ? (nint)aad : (nint)0;
-            nint ctPtr = ctLen > 0 ? (nint)ciphertext : (nint)0;
-            long hwRes = NativeMemory.AesGcmDecryptCtx(this.gcmCtx, iv, aadPtr, (long)aadLen,
-                ctPtr, (long)ctLen, (nint)tag, (nint)plainHw);
+            long hwRes = Buffer.AesGcmDecryptCtxHardware(this.gcmCtx, iv, aad, 0, aadLen,
+                ciphertext, 0, ctLen, tag, 0, plainHw, 0);
             if (hwRes >= 0) {
                 return plainHw;
             }
@@ -178,10 +172,8 @@ public class SshCipherState {
         int aadLen = aad != null ? aad.Length : 0;
         if (this.gcmHwReady) {
             byte[] plainHw = new byte[ctLen];
-            nint aadPtr = aadLen > 0 ? (nint)aad : (nint)0;
-            nint ctPtr = ctLen > 0 ? (nint)ctAndTag : (nint)0;
-            long hwRes = NativeMemory.AesGcmDecryptCtx(this.gcmCtx, iv, aadPtr, (long)aadLen,
-                ctPtr, (long)ctLen, (nint)ctAndTag + (nint)ctLen, (nint)plainHw);
+            long hwRes = Buffer.AesGcmDecryptCtxHardware(this.gcmCtx, iv, aad, 0, aadLen,
+                ctAndTag, 0, ctLen, ctAndTag, ctLen, plainHw, 0);
             if (hwRes >= 0) {
                 return plainHw;
             }

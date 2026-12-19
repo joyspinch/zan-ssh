@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Interop;
 using Zan.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -292,7 +291,7 @@ public class SshClient : IDisposable {
             this.sharedSecret = shared;
             this.exchangeHash = hash;
         } finally {
-            if (privateKey != null) { NativeMemory.Fill((nint)privateKey, 0, privateKey.Length); }
+            if (privateKey != null) { Buffer.Fill(privateKey, 0, privateKey.Length, (byte)0); }
         }
     }
 
@@ -320,11 +319,11 @@ public class SshClient : IDisposable {
         SshCipherState inState = new SshCipherState();
         inState.Init(keyS2C, ivS2C);
         if (this.sharedSecret != null) {
-            NativeMemory.Fill((nint)this.sharedSecret, 0, this.sharedSecret.Length);
+            Buffer.Fill(this.sharedSecret, 0, this.sharedSecret.Length, (byte)0);
             this.sharedSecret = null;
         }
-        if (ivC2S != null) { NativeMemory.Fill((nint)ivC2S, 0, ivC2S.Length); }
-        if (ivS2C != null) { NativeMemory.Fill((nint)ivS2C, 0, ivS2C.Length); }
+        if (ivC2S != null) { Buffer.Fill(ivC2S, 0, ivC2S.Length, (byte)0); }
+        if (ivS2C != null) { Buffer.Fill(ivS2C, 0, ivS2C.Length, (byte)0); }
         this.packets.outCipher = outState;
         this.packets.inCipher = inState;
         this.kexCompleted = true;
@@ -722,7 +721,7 @@ public class SshClient : IDisposable {
     private void SendMessage(int message, byte[] payload) {
         byte[] full = new byte[1 + payload.Length];
         full[0] = (byte)(message & 255);
-        if (payload.Length > 0) { NativeMemory.Copy((nint)full + (nint)1, (nint)payload, payload.Length); }
+        if (payload.Length > 0) { Buffer.BlockCopy(payload, 0, full, 1, payload.Length); }
         this.packets.Send(full);
     }
 
@@ -747,7 +746,7 @@ public class SshClient : IDisposable {
                     "expected " + SshMessage.Name(expected) + ", got " + SshMessage.Name(message));
             }
             byte[] body = new byte[payload.Length - 1];
-            if (body.Length > 0) { NativeMemory.Copy((nint)body, (nint)payload + (nint)1, body.Length); }
+            if (body.Length > 0) { Buffer.BlockCopy(payload, 1, body, 0, body.Length); }
             return body;
         }
     }

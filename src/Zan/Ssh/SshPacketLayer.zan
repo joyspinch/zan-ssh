@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Interop;
 using Zan.Security.Cryptography;
 
 namespace Zan.Ssh;
@@ -81,10 +80,10 @@ public class SshPacketLayer {
         }
         outb[prefixBytes] = (byte)paddingLen;
         if (payload.Length > 0) {
-            NativeMemory.Copy((nint)outb + prefixBytes + 1, (nint)payload, payload.Length);
+            Buffer.BlockCopy(payload, 0, outb, prefixBytes + 1, payload.Length);
         }
         byte[] padding = SshBytes.RandomBytes(paddingLen);
-        NativeMemory.Copy((nint)outb + prefixBytes + 1 + payload.Length, (nint)padding, paddingLen);
+        Buffer.BlockCopy(padding, 0, outb, prefixBytes + 1 + payload.Length, paddingLen);
         return outb;
     }
 
@@ -98,7 +97,7 @@ public class SshPacketLayer {
         }
         int payloadLen = block.Length - paddingLen - 1;
         byte[] payload = new byte[payloadLen];
-        NativeMemory.Copy((nint)payload, (nint)block + 1, payloadLen);
+        Buffer.BlockCopy(block, 1, payload, 0, payloadLen);
         return payload;
     }
 

@@ -1,5 +1,4 @@
 using System;
-using System.Interop;
 using Zan.Security.Cryptography;
 
 namespace Zan.Ssh;
@@ -98,7 +97,7 @@ public class SshKex25519 {
         byte[] outb = new byte[1 + payload.Length];
         outb[0] = (byte)SshMessage.KexInit;
         if (payload.Length > 0) {
-            NativeMemory.Copy((nint)outb + (nint)1, (nint)payload, payload.Length);
+            Buffer.BlockCopy(payload, 0, outb, 1, payload.Length);
         }
         return outb;
     }

@@ -1,5 +1,4 @@
 using System;
-using System.Interop;
 using Zan.Security.Cryptography;
 
 namespace Zan.Ssh;
@@ -43,7 +42,7 @@ public class SshKeys {
         byte[] first = SshKeys.Hash(k, exchangeHash, label, sessionId);
         if (length <= first.Length) {
             byte[] outb = new byte[length];
-            NativeMemory.Copy((nint)outb, (nint)first, length);
+            Buffer.BlockCopy(first, 0, outb, 0, length);
             return outb;
         }
         // 不够长：K2 = HASH(K || H || K1)，K3 = HASH(K || H || K1 || K2)……
@@ -58,7 +57,7 @@ public class SshKeys {
         }
         byte[] all = SshBytes.Concat(blocks.ToArray());
         byte[] result = new byte[length];
-        NativeMemory.Copy((nint)result, (nint)all, length);
+        Buffer.BlockCopy(all, 0, result, 0, length);
         return result;
     }
 
@@ -92,7 +91,7 @@ public class SshKeys {
         for (int i = 0; i < blocks.Count; i = i + 1) {
             byte[] one = blocks[i];
             if (one.Length > 0) {
-                NativeMemory.Copy((nint)outb + (nint)at, (nint)one, one.Length);
+                Buffer.BlockCopy(one, 0, outb, at, one.Length);
                 at = at + one.Length;
             }
         }
