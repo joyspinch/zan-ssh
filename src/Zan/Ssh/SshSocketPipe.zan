@@ -11,7 +11,7 @@ namespace Zan.Ssh;
 // **必须用带长度的 Socket.Send**：Socket.SendString 走的是 strlen，遇到 NUL
 // 就截断——SSH 的载荷里 NUL 到处都是（长度域、随机填充、加密后的字节），
 // 用 SendString 发出去就是半个包，对端永远等不齐。
-public class SshSocketPipe : SshBytePipe {
+internal class SshSocketPipe : SshBytePipe {
     // 套接字句柄。
     private nint sock;
     private TcpClient ownerTcp;
