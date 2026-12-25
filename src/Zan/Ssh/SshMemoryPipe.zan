@@ -5,15 +5,6 @@ using System.Threading;
 
 namespace Zan.Ssh;
 
-// 不可变管道分片，用于跨线程安全入队。
-[ThreadSafe]
-public class SshPipeChunk {
-    public readonly byte[] Bytes;
-
-    public SshPipeChunk(byte[] bytes) {
-        this.Bytes = bytes;
-    }
-}
 
 // 内存管道的一端（测试与回放用）。
 //
