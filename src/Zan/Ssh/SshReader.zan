@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Interop;
 using System.Text;
 
 namespace Zan.Ssh;
@@ -75,10 +76,11 @@ public class SshReader {
     // 读 4 字节无符号。
     public long ReadU32() {
         this.Need(4);
-        long v = ((long)(this.data[this.pos] & 255) << 24)
-               | ((long)(this.data[this.pos + 1] & 255) << 16)
-               | ((long)(this.data[this.pos + 2] & 255) << 8)
-               | (long)(this.data[this.pos + 3] & 255);
+        nint p = (nint)this.data + (nint)this.pos;
+        long v = ((long)NativeMemory.ReadUnaligned<byte>(p) << 24)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)1) << 16)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)2) << 8)
+               | (long)NativeMemory.ReadUnaligned<byte>(p + (nint)3);
         this.pos = this.pos + 4;
         return v;
     }
@@ -86,10 +88,15 @@ public class SshReader {
     // 读 8 字节无符号。
     public long ReadU64() {
         this.Need(8);
-        long v = 0;
-        for (int i = 0; i < 8; i = i + 1) {
-            v = (v << 8) | (long)(this.data[this.pos + i] & 255);
-        }
+        nint p = (nint)this.data + (nint)this.pos;
+        long v = ((long)NativeMemory.ReadUnaligned<byte>(p) << 56)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)1) << 48)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)2) << 40)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)3) << 32)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)4) << 24)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)5) << 16)
+               | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)6) << 8)
+               | (long)NativeMemory.ReadUnaligned<byte>(p + (nint)7);
         this.pos = this.pos + 8;
         return v;
     }
@@ -109,10 +116,6 @@ public class SshReader {
     }
 
     // 读 string（4 字节长度 + 内容）。
-    //
-    // 长度上限 256 KB：RFC 4251 §6.1 要求实现至少能处理 32 KB 的载荷，
-    // 更大的要先协商。读端必须自己设限——否则一个畸形的长度字段就能让
-    // 读端去开一个几 GB 的数组。
     public byte[] ReadString() {
         long len = this.ReadU32();
         if (len > 262144) {
@@ -122,47 +125,77 @@ public class SshReader {
         return this.ReadBytes((int)len);
     }
 
-    // 读 text 字段（UTF-8）。
+    // 读 text 字段（直接从缓冲区构建 UTF-8 string，零中间 byte[] 拷贝）。
     public string ReadText() {
-        byte[] raw = this.ReadString();
-        return Encoding.UTF8.GetString(raw, 0, raw.Length);
+        long len = this.ReadU32();
+        if (len > 262144) {
+            throw new SshException(SshError.Malformed, "SSH string too long",
+                len.ToString() + " byte(s)");
+        }
+        int n = (int)len;
+        this.Need(n);
+        if (n == 0) { return ""; }
+        string s = NativeMemory.GetString((nint)this.data, this.pos, n);
+        this.pos = this.pos + n;
+        return s;
     }
 
-    // 读 name-list（逗号分隔）。
+    // 读 name-list（直接指针扫描逗号切分，零中间 byte[]、拼接串与 Split 列表）。
     public List<string> ReadNameList() {
-        string joined = this.ReadText();
+        long len = this.ReadU32();
+        if (len > 262144) {
+            throw new SshException(SshError.Malformed, "SSH string too long",
+                len.ToString() + " byte(s)");
+        }
+        int n = (int)len;
+        this.Need(n);
         List<string> names = new List<string>();
-        if (joined.Length == 0) { return names; }
-        List<string> parts = joined.Split(",");
-        for (int i = 0; i < parts.Count; i = i + 1) {
-            string one = parts[i];
-            if (one.Length == 0) {
+        if (n == 0) { return names; }
+        nint dp = (nint)this.data;
+        int start = this.pos;
+        int end = start + n;
+        this.pos = end;
+        int cur = start;
+        while (cur <= end) {
+            int rem = end - cur;
+            int rel = rem > 0 ? NativeMemory.IndexOf(dp + (nint)cur, rem, (byte)44) : -1;
+            int segEnd = rel < 0 ? end : (cur + rel);
+            int segLen = segEnd - cur;
+            if (segLen == 0) {
                 throw new SshException(SshError.Malformed, "name-list contains an empty name");
             }
-            names.Add(one);
+            names.Add(NativeMemory.GetString(dp, cur, segLen));
+            if (rel < 0) { break; }
+            cur = segEnd + 1;
+            if (cur == end) {
+                throw new SshException(SshError.Malformed, "name-list contains an empty name");
+            }
         }
         return names;
     }
 
-    // 读 mpint（返回去掉前导 0 后的正数大端字节）。
-    //
-    // 负数直接拒绝：SSH 里用到的 mpint 都是非负的（共享密钥、ECDSA 的 r/s），
-    // 收到最高位为 1 的首字节就是负数——要么是对方实现有问题，要么是在试探
-    // 解析器的边界。
+    // 读 mpint（原地跳过前导 0 后单次分配返回正数大端字节）。
     public byte[] ReadMpint() {
-        byte[] raw = this.ReadString();
-        if (raw.Length == 0) { return new byte[0]; }
-        if ((raw[0] & 128) != 0) {
+        long len = this.ReadU32();
+        if (len > 262144) {
+            throw new SshException(SshError.Malformed, "SSH string too long",
+                len.ToString() + " byte(s)");
+        }
+        int n = (int)len;
+        this.Need(n);
+        int start = this.pos;
+        int end = start + n;
+        this.pos = end;
+        if (n == 0) { return new byte[0]; }
+        nint dp = (nint)this.data;
+        if (((int)NativeMemory.ReadUnaligned<byte>(dp + (nint)start) & 128) != 0) {
             throw new SshException(SshError.Malformed, "negative mpint is not supported");
         }
-        int start = 0;
-        while (start < raw.Length && raw[start] == 0) { start = start + 1; }
-        if (start >= raw.Length) { return new byte[0]; }
-        int outLen = raw.Length - start;
+        while (start < end && NativeMemory.ReadUnaligned<byte>(dp + (nint)start) == 0) { start = start + 1; }
+        int outLen = end - start;
+        if (outLen <= 0) { return new byte[0]; }
         byte[] outb = new byte[outLen];
-        if (outLen > 0) {
-            Buffer.BlockCopy(raw, start, outb, 0, outLen);
-        }
+        Buffer.BlockCopy(this.data, start, outb, 0, outLen);
         return outb;
     }
 }

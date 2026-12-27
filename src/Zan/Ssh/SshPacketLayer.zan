@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Interop;
 using Zan.Security.Cryptography;
 
 namespace Zan.Ssh;
 
-// RFC 4253 §6 二进制包层（支持明文与 RFC 5647 AES-GCM）。
+// RFC 4253 §6 二进制包层（支持明文与 RFC 5647 AES-GCM；复用收发与填充池消除逐包堆分配与 CSPRNG 系统调用）。
 public class SshPacketLayer {
     private SshBytePipe pipe;
     public SshCipherState outCipher;
@@ -13,12 +14,27 @@ public class SshPacketLayer {
     public long seqIn;
     public static int MaxPacket = 35000;
 
+    private byte[] padPool;
+    private int padPos;
+    private byte[] recvHeader;
+    private byte[] sendPlainBuf;
+    private byte[] sendWireBuf;
+    private byte[] recvCtBuf;
+    private byte[] recvPlainBuf;
+
     public SshPacketLayer(SshBytePipe pipe) {
         this.pipe = pipe;
         this.outCipher = null;
         this.inCipher = null;
         this.seqOut = 0;
         this.seqIn = 0;
+        this.padPool = null;
+        this.padPos = 0;
+        this.recvHeader = new byte[4];
+        this.sendPlainBuf = null;
+        this.sendWireBuf = null;
+        this.recvCtBuf = null;
+        this.recvPlainBuf = null;
     }
 
     public void ResetSeqOut() {
@@ -29,73 +45,120 @@ public class SshPacketLayer {
         this.seqIn = 0L;
     }
 
+    private void FillRandomPadding(byte[] dst, int offset, int count) {
+        if (count <= 0) { return; }
+        if (this.padPool == null || this.padPos + count > this.padPool.Length) {
+            if (this.padPool == null) {
+                this.padPool = new byte[4096];
+            }
+            int got = RandomNumberGenerator.Fill(this.padPool, this.padPool.Length);
+            if (got < this.padPool.Length) {
+                throw new SshException(SshError.Internal, "CSPRNG did not deliver the requested bytes");
+            }
+            this.padPos = 0;
+        }
+        Buffer.BlockCopy(this.padPool, this.padPos, dst, offset, count);
+        this.padPos = this.padPos + count;
+    }
+
+    private byte[] EnsureSendPlain(int size) {
+        if (this.sendPlainBuf == null || this.sendPlainBuf.Length < size) {
+            int cap = size < 2048 ? 2048 : size;
+            this.sendPlainBuf = new byte[cap];
+        }
+        return this.sendPlainBuf;
+    }
+
+    private byte[] EnsureSendWire(int size) {
+        if (this.sendWireBuf == null || this.sendWireBuf.Length < size) {
+            int cap = size < 2048 ? 2048 : size;
+            this.sendWireBuf = new byte[cap];
+        }
+        return this.sendWireBuf;
+    }
+
+    private byte[] EnsureRecvCt(int size) {
+        if (this.recvCtBuf == null || this.recvCtBuf.Length < size) {
+            int cap = size < 2048 ? 2048 : size;
+            this.recvCtBuf = new byte[cap];
+        }
+        return this.recvCtBuf;
+    }
+
+    private byte[] EnsureRecvPlain(int size) {
+        if (this.recvPlainBuf == null || this.recvPlainBuf.Length < size) {
+            int cap = size < 2048 ? 2048 : size;
+            this.recvPlainBuf = new byte[cap];
+        }
+        return this.recvPlainBuf;
+    }
+
     public void Send(byte[] payload) {
         if (payload == null || payload.Length == 0) {
             throw new SshException(SshError.Malformed, "empty SSH packet payload");
         }
+        int payLen = payload.Length;
         if (this.outCipher == null) {
-            byte[] block = SshPacketLayer.BuildPaddedBlock(payload, 8, 0, 4);
-            this.pipe.WriteExact(block, 0, block.Length);
+            int paddingLen = SshPacketLayer.PaddingLength(payLen, 8, 0);
+            int packetLength = 1 + payLen + paddingLen;
+            int total = 4 + packetLength;
+            byte[] block = this.EnsureSendWire(total);
+            SshPacketLayer.WriteU32(block, 0, packetLength);
+            block[4] = (byte)paddingLen;
+            Buffer.BlockCopy(payload, 0, block, 5, payLen);
+            this.FillRandomPadding(block, 5 + payLen, paddingLen);
+            this.pipe.WriteExact(block, 0, total);
             this.seqOut = (this.seqOut + 1L) & 4294967295L;
             return;
         }
-        // GCM：4 字节 packet_length 作 AAD，单缓冲直出 header || ct || tag。
-        byte[] plain = SshPacketLayer.BuildPaddedBlock(payload, 16, 4, 0);
-        byte[] wire = this.outCipher.EncryptPacket(plain);
-        this.pipe.WriteExact(wire, 0, wire.Length);
+        // GCM：4 字节 packet_length 作 AAD，复用收发缓冲零逐包分配。
+        int gcmPadLen = SshPacketLayer.PaddingLength(payLen, 16, 4);
+        int ptLen = 1 + payLen + gcmPadLen;
+        byte[] plain = this.EnsureSendPlain(ptLen);
+        plain[0] = (byte)gcmPadLen;
+        Buffer.BlockCopy(payload, 0, plain, 1, payLen);
+        this.FillRandomPadding(plain, 1 + payLen, gcmPadLen);
+        byte[] wire = this.EnsureSendWire(4 + ptLen + 16);
+        int wireLen = this.outCipher.EncryptPacketInto(plain, ptLen, wire);
+        this.pipe.WriteExact(wire, 0, wireLen);
         this.seqOut = (this.seqOut + 1L) & 4294967295L;
     }
 
     public byte[] Recv() {
-        byte[] header = new byte[4];
+        byte[] header = this.recvHeader;
         this.pipe.ReadExact(header, 0, 4);
         long packetLength = SshPacketLayer.ReadU32(header, 0);
         SshPacketLayer.CheckPacketLength(packetLength);
+        int pktLen = (int)packetLength;
         if (this.inCipher == null) {
             if ((packetLength + 4) % 8 != 0) {
                 throw new SshException(SshError.Malformed, "SSH packet length is not block aligned");
             }
-            byte[] block = new byte[packetLength];
-            this.pipe.ReadExact(block, 0, (int)packetLength);
+            byte[] block = this.EnsureRecvPlain(pktLen);
+            this.pipe.ReadExact(block, 0, pktLen);
             this.seqIn = (this.seqIn + 1L) & 4294967295L;
-            return SshPacketLayer.ExtractPayload(block);
+            return SshPacketLayer.ExtractPayloadSlice(block, pktLen);
         }
         if (packetLength < 16 || packetLength % 16 != 0) {
             throw new SshException(SshError.Malformed, "SSH packet length is not block aligned");
         }
-        int ctLen = (int)packetLength;
-        byte[] ctAndTag = new byte[ctLen + 16];
-        this.pipe.ReadExact(ctAndTag, 0, ctLen + 16);
-        byte[] plain = this.inCipher.DecryptPacket(header, ctAndTag, ctLen);
+        byte[] ctAndTag = this.EnsureRecvCt(pktLen + 16);
+        this.pipe.ReadExact(ctAndTag, 0, pktLen + 16);
+        byte[] plain = this.EnsureRecvPlain(pktLen);
+        this.inCipher.DecryptPacketInto(header, ctAndTag, pktLen, plain);
         this.seqIn = (this.seqIn + 1L) & 4294967295L;
-        return SshPacketLayer.ExtractPayload(plain);
+        return SshPacketLayer.ExtractPayloadSlice(plain, pktLen);
     }
 
-    static byte[] BuildPaddedBlock(byte[] payload, int blockSize, int aadLen, int prefixBytes) {
-        int paddingLen = SshPacketLayer.PaddingLength(payload.Length, blockSize, aadLen);
-        int packetLength = 1 + payload.Length + paddingLen;
-        byte[] outb = new byte[prefixBytes + packetLength];
-        if (prefixBytes == 4) {
-            SshPacketLayer.WriteU32(outb, 0, packetLength);
-        }
-        outb[prefixBytes] = (byte)paddingLen;
-        if (payload.Length > 0) {
-            Buffer.BlockCopy(payload, 0, outb, prefixBytes + 1, payload.Length);
-        }
-        byte[] padding = SshBytes.RandomBytes(paddingLen);
-        Buffer.BlockCopy(padding, 0, outb, prefixBytes + 1 + payload.Length, paddingLen);
-        return outb;
-    }
-
-    static byte[] ExtractPayload(byte[] block) {
-        if (block == null || block.Length < 5) {
+    static byte[] ExtractPayloadSlice(byte[] block, int blockLen) {
+        if (block == null || blockLen < 5) {
             throw new SshException(SshError.Malformed, "SSH packet is too short");
         }
         int paddingLen = block[0] & 255;
-        if (paddingLen < 4 || paddingLen + 1 >= block.Length) {
+        if (paddingLen < 4 || paddingLen + 1 >= blockLen) {
             throw new SshException(SshError.Malformed, "invalid SSH padding length");
         }
-        int payloadLen = block.Length - paddingLen - 1;
+        int payloadLen = blockLen - paddingLen - 1;
         byte[] payload = new byte[payloadLen];
         Buffer.BlockCopy(block, 1, payload, 0, payloadLen);
         return payload;
@@ -117,16 +180,18 @@ public class SshPacketLayer {
     }
 
     static void WriteU32(byte[] buf, int offset, long value) {
-        buf[offset] = (byte)((value >> 24) & 255);
-        buf[offset + 1] = (byte)((value >> 16) & 255);
-        buf[offset + 2] = (byte)((value >> 8) & 255);
-        buf[offset + 3] = (byte)(value & 255);
+        nint p = (nint)buf + (nint)offset;
+        NativeMemory.WriteUnaligned<byte>(p, (byte)((value >> 24) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)1, (byte)((value >> 16) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)2, (byte)((value >> 8) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)3, (byte)(value & 255));
     }
 
     static long ReadU32(byte[] buf, int offset) {
-        return ((long)(buf[offset] & 255) << 24)
-             | ((long)(buf[offset + 1] & 255) << 16)
-             | ((long)(buf[offset + 2] & 255) << 8)
-             | (long)(buf[offset + 3] & 255);
+        nint p = (nint)buf + (nint)offset;
+        return ((long)NativeMemory.ReadUnaligned<byte>(p) << 24)
+             | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)1) << 16)
+             | ((long)NativeMemory.ReadUnaligned<byte>(p + (nint)2) << 8)
+             | (long)NativeMemory.ReadUnaligned<byte>(p + (nint)3);
     }
 }

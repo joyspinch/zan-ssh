@@ -1,4 +1,5 @@
 using System;
+using System.Interop;
 
 namespace Zan.Ssh;
 
@@ -82,37 +83,50 @@ public class SshBytes {
     // 现在只有一个编码器：`SshWriter.WriteMpint`（见 SshWire.zan），
     // 交换哈希与密钥派生共用它。同一个概念不允许存在两套编码。
 
-    // 十六进制（小写）。平缓冲区直写，零中间字符串分配。
-    public static string ToHex(byte[] data) {        if (data == null) { return ""; }
+    // 十六进制（小写）。直接指针写入，零边界检查与中间字符串分配。
+    public static string ToHex(byte[] data) {
+        if (data == null || data.Length == 0) { return ""; }
         int n = data.Length;
         byte[] buf = new byte[n * 2];
+        nint sp = (nint)data;
+        nint dp = (nint)buf;
         int di = 0;
         for (int i = 0; i < n; i = i + 1) {
-            int v = data[i] & 255;
+            int v = (int)NativeMemory.ReadUnaligned<byte>(sp + (nint)i);
             int h = (v >> 4) & 15;
             int l = v & 15;
-            buf[di]     = (byte)(h < 10 ? h + 48 : h + 87);
-            buf[di + 1] = (byte)(l < 10 ? l + 48 : l + 87);
+            NativeMemory.WriteUnaligned<byte>(dp + (nint)di, (byte)(h < 10 ? h + 48 : h + 87));
+            NativeMemory.WriteUnaligned<byte>(dp + (nint)(di + 1), (byte)(l < 10 ? l + 48 : l + 87));
             di = di + 2;
         }
-        return buf.ToStr(0, n * 2);
+        return NativeMemory.GetString(dp, 0, n * 2);
     }
 
-    // 从十六进制解析（非法字符报错）。
+    // 从十六进制解析（原地跳过首尾空白，零 Trim 分配）。
     public static byte[] FromHex(string hex) {
-        if (hex == null) { return new byte[0]; }
-        string clean = hex.Trim();
-        if (clean.Length % 2 != 0) {
+        if (hex == null || hex.Length == 0) { return new byte[0]; }
+        nint sp = (nint)hex;
+        int l = 0;
+        int r = hex.Length;
+        while (l < r && (int)NativeMemory.ReadUnaligned<byte>(sp + (nint)l) <= 32) { l = l + 1; }
+        while (r > l && (int)NativeMemory.ReadUnaligned<byte>(sp + (nint)(r - 1)) <= 32) { r = r - 1; }
+        int len = r - l;
+        if (len == 0) { return new byte[0]; }
+        if ((len & 1) != 0) {
             throw new SshException(SshError.Malformed, "hex string has an odd length");
         }
-        byte[] outb = new byte[clean.Length / 2];
-        for (int i = 0; i < outb.Length; i = i + 1) {
-            int hi = SshBytes.HexDigit(clean[i * 2]);
-            int lo = SshBytes.HexDigit(clean[i * 2 + 1]);
+        int outLen = len >> 1;
+        byte[] outb = new byte[outLen];
+        nint dp = (nint)outb;
+        int si = l;
+        for (int i = 0; i < outLen; i = i + 1) {
+            int hi = SshBytes.HexDigit((int)NativeMemory.ReadUnaligned<byte>(sp + (nint)si));
+            int lo = SshBytes.HexDigit((int)NativeMemory.ReadUnaligned<byte>(sp + (nint)(si + 1)));
             if (hi < 0 || lo < 0) {
                 throw new SshException(SshError.Malformed, "hex string has a non-hex character");
             }
-            outb[i] = (byte)((hi << 4) | lo);
+            NativeMemory.WriteUnaligned<byte>(dp + (nint)i, (byte)((hi << 4) | lo));
+            si = si + 2;
         }
         return outb;
     }

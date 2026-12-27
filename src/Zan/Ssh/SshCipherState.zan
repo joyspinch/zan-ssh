@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Interop;
 using Zan.Security.Cryptography;
 
 namespace Zan.Ssh;
@@ -10,6 +11,7 @@ public class SshCipherState {
     public byte[] fixedIv;
     public byte[] counterSeed;
     public long counter;
+    private ulong counterSeedU64;
     private byte[] gcmCtx;
     private bool gcmHwReady;
     private byte[] ivBuf;
@@ -19,6 +21,7 @@ public class SshCipherState {
         this.fixedIv = null;
         this.counterSeed = null;
         this.counter = 0;
+        this.counterSeedU64 = 0UL;
         this.gcmCtx = null;
         this.gcmHwReady = false;
         this.ivBuf = null;
@@ -38,6 +41,14 @@ public class SshCipherState {
         Buffer.BlockCopy(ivBytes, 0, this.fixedIv, 0, 4);
         Buffer.BlockCopy(ivBytes, 0, this.ivBuf, 0, 4);
         Buffer.BlockCopy(ivBytes, 4, this.counterSeed, 0, 8);
+        this.counterSeedU64 = ((ulong)(ivBytes[4] & 255) << 56)
+            | ((ulong)(ivBytes[5] & 255) << 48)
+            | ((ulong)(ivBytes[6] & 255) << 40)
+            | ((ulong)(ivBytes[7] & 255) << 32)
+            | ((ulong)(ivBytes[8] & 255) << 24)
+            | ((ulong)(ivBytes[9] & 255) << 16)
+            | ((ulong)(ivBytes[10] & 255) << 8)
+            | (ulong)(ivBytes[11] & 255);
         this.counter = 0;
         this.gcmCtx = new byte[512];
         this.gcmHwReady = Buffer.AesGcmInitHardware(this.gcmCtx, keyBytes, keyBytes.Length * 8) == 0L;
@@ -50,17 +61,19 @@ public class SshCipherState {
         if (this.counter >= 0xFFFFFFFFL) {
             throw new SshException(SshError.Internal, "AES-GCM invocation counter overflow");
         }
-        byte[] iv = this.ivBuf;
-        byte[] seed = this.counterSeed;
-        long add = this.counter;
-        for (int i = 7; i >= 0; i = i - 1) {
-            int sum = (seed[i] & 255) + (int)(add & 255);
-            iv[4 + i] = (byte)(sum & 255);
-            add = (add >> 8) + (sum >> 8);
-        }
-        // RFC 5647: 64 位调用计数器按 mod 2^64 自然回绕，总调用上限已在上方 counter >= 2^32-1 门控。
+        // RFC 5647: 64 位无符号大端计数器按 mod 2^64 自然回绕，总调用上限已在上方 counter >= 2^32-1 门控。
+        ulong cur = this.counterSeedU64 + (ulong)this.counter;
         this.counter = this.counter + 1;
-        return iv;
+        nint ip = (nint)this.ivBuf;
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)4, (byte)((cur >> 56) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)5, (byte)((cur >> 48) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)6, (byte)((cur >> 40) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)7, (byte)((cur >> 32) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)8, (byte)((cur >> 24) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)9, (byte)((cur >> 16) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)10, (byte)((cur >> 8) & 255UL));
+        NativeMemory.WriteUnaligned<byte>(ip + (nint)11, (byte)(cur & 255UL));
+        return this.ivBuf;
     }
 
     public void Clear() {
@@ -70,6 +83,7 @@ public class SshCipherState {
         if (this.gcmCtx != null) { Buffer.Fill(this.gcmCtx, 0, this.gcmCtx.Length, (byte)0); this.gcmCtx = null; }
         if (this.ivBuf != null) { Buffer.Fill(this.ivBuf, 0, this.ivBuf.Length, (byte)0); this.ivBuf = null; }
         this.gcmHwReady = false;
+        this.counterSeedU64 = 0UL;
         this.counter = 0;
     }
 
@@ -96,7 +110,7 @@ public class SshCipherState {
         }
         string aadStr = SshCipherState.FormatAad(aad, out aadLen);
         byte[] tag = new byte[16];
-        byte[] ct = AesGcm.Encrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
+        byte[]? ct = AesGcm.Encrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
             iv.ToStr(0, iv.Length), aadStr, aadLen, plaintext.ToStr(0, ptLen), ptLen, tag);
         if (ct == null) {
             throw new SshException(SshError.Internal, "AES-GCM encryption failed");
@@ -104,30 +118,37 @@ public class SshCipherState {
         return SshBytes.Concat(ct, tag);
     }
 
-    // 单缓冲直出：4 字节 packet_length(AAD) || 密文 || 16 字节 tag，零二次拼接拷贝。
-    public byte[] EncryptPacket(byte[] plaintext) {
+    // 零分配直写：将 plainBuf[0..ptLen) 加密并写入 wireBuf（4B AAD || ct || 16B tag），返回总长度。
+    internal int EncryptPacketInto(byte[] plainBuf, int ptLen, byte[] wireBuf) {
         byte[] iv = this.FillNextIv();
-        int ptLen = plaintext.Length;
-        byte[] wire = new byte[4 + ptLen + 16];
-        wire[0] = (byte)((ptLen >> 24) & 255);
-        wire[1] = (byte)((ptLen >> 16) & 255);
-        wire[2] = (byte)((ptLen >> 8) & 255);
-        wire[3] = (byte)(ptLen & 255);
+        nint wp = (nint)wireBuf;
+        NativeMemory.WriteUnaligned<byte>(wp, (byte)((ptLen >> 24) & 255));
+        NativeMemory.WriteUnaligned<byte>(wp + (nint)1, (byte)((ptLen >> 16) & 255));
+        NativeMemory.WriteUnaligned<byte>(wp + (nint)2, (byte)((ptLen >> 8) & 255));
+        NativeMemory.WriteUnaligned<byte>(wp + (nint)3, (byte)(ptLen & 255));
         if (this.gcmHwReady) {
-            long hwRes = Buffer.AesGcmEncryptCtxHardware(this.gcmCtx, iv, wire, 0, 4,
-                plaintext, 0, ptLen, wire, 4, wire, 4 + ptLen);
+            long hwRes = Buffer.AesGcmEncryptCtxHardware(this.gcmCtx, iv, wireBuf, 0, 4,
+                plainBuf, 0, ptLen, wireBuf, 4, wireBuf, 4 + ptLen);
             if (hwRes >= 0) {
-                return wire;
+                return 4 + ptLen + 16;
             }
         }
         byte[] tag = new byte[16];
-        byte[] ct = AesGcm.Encrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
-            iv.ToStr(0, iv.Length), wire.ToStr(0, 4), 4, plaintext.ToStr(0, ptLen), ptLen, tag);
+        byte[]? ct = AesGcm.Encrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
+            iv.ToStr(0, iv.Length), wireBuf.ToStr(0, 4), 4, plainBuf.ToStr(0, ptLen), ptLen, tag);
         if (ct == null) {
             throw new SshException(SshError.Internal, "AES-GCM encryption failed");
         }
-        if (ptLen > 0) { Buffer.BlockCopy(ct, 0, wire, 4, ptLen); }
-        Buffer.BlockCopy(tag, 0, wire, 4 + ptLen, 16);
+        if (ptLen > 0) { Buffer.BlockCopy(ct, 0, wireBuf, 4, ptLen); }
+        Buffer.BlockCopy(tag, 0, wireBuf, 4 + ptLen, 16);
+        return 4 + ptLen + 16;
+    }
+
+    // 单缓冲直出：4 字节 packet_length(AAD) || 密文 || 16 字节 tag，零二次拼接拷贝。
+    public byte[] EncryptPacket(byte[] plaintext) {
+        int ptLen = plaintext.Length;
+        byte[] wire = new byte[4 + ptLen + 16];
+        this.EncryptPacketInto(plaintext, ptLen, wire);
         return wire;
     }
 
@@ -153,7 +174,7 @@ public class SshCipherState {
         string aadStr = SshCipherState.FormatAad(aad, out aadLen);
         List<int> ok = new List<int>();
         ok.Add(0);
-        byte[] plain = AesGcm.Decrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
+        byte[]? plain = AesGcm.Decrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
             iv.ToStr(0, iv.Length), aadStr, aadLen, ciphertext.ToStr(0, ctLen),
             ctLen, tag.ToStr(0, 16), ok);
         if (ok[0] != -1 || plain == null) {
@@ -163,19 +184,18 @@ public class SshCipherState {
         return plain;
     }
 
-    // 单缓冲解密：输入连续的 ct || tag(16)，免去分片读取与二次分配。
-    public byte[] DecryptPacket(byte[] aad, byte[] ctAndTag, int ctLen) {
-        if (ctAndTag == null || ctLen < 0 || ctLen > ctAndTag.Length - 16) {
+    // 零分配直解：将 ctAndTag[0..ctLen) || tag(16) 解密写入 plainOut[0..ctLen)。
+    internal void DecryptPacketInto(byte[] aad, byte[] ctAndTag, int ctLen, byte[] plainOut) {
+        if (ctAndTag == null || ctLen < 0 || ctLen > ctAndTag.Length - 16 || plainOut == null || plainOut.Length < ctLen) {
             throw new SshException(SshError.Malformed, "AES-GCM packet buffer is truncated");
         }
         byte[] iv = this.FillNextIv();
         int aadLen = aad != null ? aad.Length : 0;
         if (this.gcmHwReady) {
-            byte[] plainHw = new byte[ctLen];
             long hwRes = Buffer.AesGcmDecryptCtxHardware(this.gcmCtx, iv, aad, 0, aadLen,
-                ctAndTag, 0, ctLen, ctAndTag, ctLen, plainHw, 0);
+                ctAndTag, 0, ctLen, ctAndTag, ctLen, plainOut, 0);
             if (hwRes >= 0) {
-                return plainHw;
+                return;
             }
             if (hwRes == -2) {
                 throw new SshException(SshError.IntegrityFailed,
@@ -185,13 +205,23 @@ public class SshCipherState {
         string aadStr = SshCipherState.FormatAad(aad, out aadLen);
         List<int> ok = new List<int>();
         ok.Add(0);
-        byte[] plain = AesGcm.Decrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
+        byte[]? plain = AesGcm.Decrypt(this.key.ToStr(0, this.key.Length), this.key.Length,
             iv.ToStr(0, iv.Length), aadStr, aadLen, ctAndTag.ToStr(0, ctLen),
             ctLen, ctAndTag.ToStr(ctLen, 16), ok);
         if (ok[0] != -1 || plain == null) {
             throw new SshException(SshError.IntegrityFailed,
                 "AES-GCM authentication failed (packet tampered or key mismatch)");
         }
+        if (ctLen > 0) { Buffer.BlockCopy(plain, 0, plainOut, 0, ctLen); }
+    }
+
+    // 单缓冲解密：输入连续的 ct || tag(16)，免去分片读取与二次分配。
+    public byte[] DecryptPacket(byte[] aad, byte[] ctAndTag, int ctLen) {
+        if (ctAndTag == null || ctLen < 0 || ctLen > ctAndTag.Length - 16) {
+            throw new SshException(SshError.Malformed, "AES-GCM packet buffer is truncated");
+        }
+        byte[] plain = new byte[ctLen];
+        this.DecryptPacketInto(aad, ctAndTag, ctLen, plain);
         return plain;
     }
 }

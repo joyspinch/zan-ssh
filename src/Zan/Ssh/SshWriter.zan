@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Interop;
 using System.Text;
 
 namespace Zan.Ssh;
@@ -79,19 +80,26 @@ public class SshWriter {
     // 写 4 字节无符号（大端）。
     public void WriteU32(long value) {
         this.Ensure(4);
-        this.buf[this.len] = (byte)((value >> 24) & 255);
-        this.buf[this.len + 1] = (byte)((value >> 16) & 255);
-        this.buf[this.len + 2] = (byte)((value >> 8) & 255);
-        this.buf[this.len + 3] = (byte)(value & 255);
+        nint p = (nint)this.buf + (nint)this.len;
+        NativeMemory.WriteUnaligned<byte>(p, (byte)((value >> 24) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)1, (byte)((value >> 16) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)2, (byte)((value >> 8) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)3, (byte)(value & 255));
         this.len = this.len + 4;
     }
 
     // 写 8 字节无符号（大端）。
     public void WriteU64(long value) {
         this.Ensure(8);
-        for (int i = 0; i < 8; i = i + 1) {
-            this.buf[this.len + i] = (byte)((value >> (56 - 8 * i)) & 255);
-        }
+        nint p = (nint)this.buf + (nint)this.len;
+        NativeMemory.WriteUnaligned<byte>(p, (byte)((value >> 56) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)1, (byte)((value >> 48) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)2, (byte)((value >> 40) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)3, (byte)((value >> 32) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)4, (byte)((value >> 24) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)5, (byte)((value >> 16) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)6, (byte)((value >> 8) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)7, (byte)(value & 255));
         this.len = this.len + 8;
     }
 
@@ -119,35 +127,56 @@ public class SshWriter {
         this.WriteRaw(data);
     }
 
-    // 写 text 字段（UTF-8 编码的 string）。
+    // 写 text 字段（UTF-8 字节直拷，零临时 byte[] 分配）。
     public void WriteText(string text) {
-        if (text == null) {
+        if (text == null || text.Length == 0) {
             this.WriteU32(0);
             return;
         }
-        this.WriteString(Encoding.UTF8.GetBytes(text));
+        int n = text.Length;
+        this.Ensure(4 + n);
+        nint p = (nint)this.buf + (nint)this.len;
+        NativeMemory.WriteUnaligned<byte>(p, (byte)((n >> 24) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)1, (byte)((n >> 16) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)2, (byte)((n >> 8) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)3, (byte)(n & 255));
+        NativeMemory.Copy(p + (nint)4, (nint)text, n);
+        this.len = this.len + 4 + n;
     }
 
-    // 写 name-list（逗号分隔；空列表写成零长度 string）。
-    //
-    // **空名字不合法**（RFC 4251 §5：names MUST NOT be empty）——写出去之前
-    // 就该拦住：把 "a,,b" 这种列表发出去，对端解析要么报错要么当成三个名字，
-    // 两种解释都跟发送方的本意不一样。
+    // 写 name-list（单遍直写缓冲区，零 StringBuilder/ToString/GetBytes 分配）。
     public void WriteNameList(List<string> names) {
         if (names == null || names.Count == 0) {
             this.WriteU32(0);
             return;
         }
-        StringBuilder joined = new StringBuilder();
-        for (int i = 0; i < names.Count; i = i + 1) {
+        int cnt = names.Count;
+        int total = cnt - 1;
+        for (int i = 0; i < cnt; i = i + 1) {
             string one = names[i];
             if (one == null || one.Length == 0) {
                 throw new SshException(SshError.Malformed, "name-list contains an empty name");
             }
-            if (i > 0) { joined.Append(","); }
-            joined.Append(one);
+            total = total + one.Length;
         }
-        this.WriteText(joined.ToString());
+        this.Ensure(4 + total);
+        nint p = (nint)this.buf + (nint)this.len;
+        NativeMemory.WriteUnaligned<byte>(p, (byte)((total >> 24) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)1, (byte)((total >> 16) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)2, (byte)((total >> 8) & 255));
+        NativeMemory.WriteUnaligned<byte>(p + (nint)3, (byte)(total & 255));
+        int off = 4;
+        for (int i = 0; i < cnt; i = i + 1) {
+            if (i > 0) {
+                NativeMemory.WriteUnaligned<byte>(p + (nint)off, (byte)44);
+                off = off + 1;
+            }
+            string one = names[i];
+            int nl = one.Length;
+            NativeMemory.Copy(p + (nint)off, (nint)one, nl);
+            off = off + nl;
+        }
+        this.len = this.len + 4 + total;
     }
 
     // 写 mpint（正整数，大端无符号字节序列）。
