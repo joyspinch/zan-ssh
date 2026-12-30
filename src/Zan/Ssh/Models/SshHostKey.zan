@@ -93,7 +93,7 @@ public class SshHostKey {
         if (privateKey == null || privateKey.Length != 32) {
             throw new SshException(SshError.Internal, "invalid ECDSA private key length");
         }
-        byte[] point = Ecdsa.PublicKeyOf(privateKey);
+        byte[]? point = Ecdsa.PublicKeyOf(privateKey);
         if (point == null) {
             throw new SshException(SshError.Internal, "ECDSA public key derivation failed");
         }
@@ -134,7 +134,7 @@ public class SshHostKey {
         List<int> outLen = new List<int>();
         outLen.Add(0);
         string msg = message;
-        byte[] der = Ecdsa.SignSha256Det(msg, message.Length, this.privateKey, outLen);
+        byte[]? der = Ecdsa.SignSha256Det(msg, message.Length, this.privateKey, outLen);
         if (der == null) {
             throw new SshException(SshError.Internal, "ECDSA signing failed");
         }
