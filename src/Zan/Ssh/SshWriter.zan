@@ -118,7 +118,7 @@ public class SshWriter {
     }
 
     // 写 string（4 字节长度 + 内容）。
-    public void WriteString(byte[] data) {
+    public void WriteString(byte[]? data) {
         if (data == null) {
             this.WriteU32(0);
             return;
@@ -188,7 +188,7 @@ public class SshWriter {
     //
     // 只支持非负数：SSH 用到的 mpint（共享密钥 K、ECDSA 的 r/s）都是非负的，
     // 负数没有出现的地方。
-    public void WriteMpint(byte[] magnitude) {
+    public void WriteMpint(byte[]? magnitude) {
         if (magnitude == null || magnitude.Length == 0) {
             this.WriteU32(0);
             return;

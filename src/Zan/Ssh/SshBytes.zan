@@ -64,7 +64,7 @@ public class SshBytes {
     }
 
     // 字节数组相等（逐字节比，不看长度以外的任何东西）。
-    public static bool Equal(byte[] a, byte[] b) {
+    public static bool Equal(byte[]? a, byte[] b) {
         if (a == null || b == null) { return a == b; }
         if (a.Length != b.Length) { return false; }
         int diff = 0;

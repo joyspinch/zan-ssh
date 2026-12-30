@@ -14,10 +14,10 @@ namespace Zan.Ssh;
 // 这条路直接堵死。
 public abstract class SshBytePipe : IDisposable {
     // 写；返回实际写入的字节数。
-    public abstract int Write(byte[] data, int offset, int count);
+    public abstract int Write(byte[]? data, int offset, int count);
 
     // 读；返回读到的字节数，0 表示对端已关闭（EOF）。
-    public abstract int Read(byte[] data, int offset, int count);
+    public abstract int Read(byte[]? data, int offset, int count);
 
     // 关闭。
     public abstract void Close();
@@ -26,7 +26,7 @@ public abstract class SshBytePipe : IDisposable {
         this.Close();
     }
 
-    protected static void CheckBufferSlice(byte[] data, int offset, int count) {
+    protected static void CheckBufferSlice(byte[]? data, int offset, int count) {
         if (data == null) {
             throw new SshException(SshError.Malformed, "null buffer");
         }
@@ -36,7 +36,7 @@ public abstract class SshBytePipe : IDisposable {
     }
 
     // 读满 count 个字节（不够就继续读）；对端关闭时抛出截断错误。
-    public void ReadExact(byte[] data, int offset, int count) {
+    public void ReadExact(byte[]? data, int offset, int count) {
         SshBytePipe.CheckBufferSlice(data, offset, count);
         int got = 0;
         while (got < count) {
@@ -50,8 +50,8 @@ public abstract class SshBytePipe : IDisposable {
     }
 
     // 写满 count 个字节（写少了就继续写）。
-    public void WriteExact(byte[] data, int offset, int count) {
-        SshBytePipe.CheckBufferSlice(data, offset, count);
+    public void WriteExact(byte[]? data, int offset, int count) {
+        SshBytePipe.CheckBufferSlice(data!, offset, count);
         int sent = 0;
         while (sent < count) {
             int n = this.Write(data, offset + sent, count - sent);

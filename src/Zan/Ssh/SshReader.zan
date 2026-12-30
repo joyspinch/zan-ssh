@@ -13,19 +13,19 @@ namespace Zan.Ssh;
 // 抛 `Truncated`，也不要拿着错位的数据继续走。
 public class SshReader {
     // 数据。
-    public byte[] data;
+    public byte[]? data;
     // 读位置。
     public int pos;
     // 可读区间的末尾（不含）。
     public int limit;
 
-    public SshReader(byte[] data) {
+    public SshReader(byte[]? data) {
         this.data = data;
         this.pos = 0;
         this.limit = data == null ? 0 : data.Length;
     }
 
-    public SshReader(byte[] data, int offset, int length) {
+    public SshReader(byte[]? data, int offset, int length) {
         if (data == null) {
             if (offset != 0 || length != 0) {
                 throw new SshException(SshError.Malformed, "null SSH reader buffer");

@@ -14,7 +14,7 @@ namespace Zan.Ssh;
 internal class SshSocketPipe : SshBytePipe {
     // 套接字句柄。
     private nint sock;
-    private TcpClient ownerTcp;
+    private TcpClient? ownerTcp;
     private bool closed;
 
     public SshSocketPipe(nint sock) {
@@ -24,7 +24,7 @@ internal class SshSocketPipe : SshBytePipe {
     }
 
     // 用已连接的 TcpClient 建管道（接管其关闭生命周期，避免重复关闭同一句柄）。
-    public static SshSocketPipe FromClient(TcpClient client) {
+    public static SshSocketPipe FromClient(TcpClient? client) {
         if (client == null) {
             throw new SshException(SshError.IoError, "null TCP client");
         }
@@ -70,7 +70,7 @@ internal class SshSocketPipe : SshBytePipe {
         if (this.closed) { return; }
         this.closed = true;
         if (this.ownerTcp != null) {
-            this.ownerTcp.Close();
+            this.ownerTcp!.Close();
             this.ownerTcp = null;
             this.sock = -1;
             return;

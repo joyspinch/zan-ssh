@@ -42,11 +42,11 @@ public class SshHostKey {
     // 曲线标识（ECDSA 才有）。
     public string curveName;
     // 公钥点（ECDSA：65 字节未压缩点）。
-    public byte[] point;
+    public byte[]? point;
     // 整个 blob（握手里传输的就是它）。
-    public byte[] blob;
+    public byte[]? blob;
     // 私钥标量（服务端签名用；客户端侧为 null）。
-    public byte[] privateKey;
+    public byte[]? privateKey;
 
     public SshHostKey() {
         this.algorithm = SshHostKey.EcdsaP256;
@@ -57,7 +57,7 @@ public class SshHostKey {
     }
 
     // 从 blob 解析（只支持 ecdsa-sha2-nistp256）。
-    public static SshHostKey Parse(byte[] blob) {
+    public static SshHostKey? Parse(byte[] blob) {
         if (blob == null || blob.Length == 0) {
             throw new SshException(SshError.Malformed, "empty host key blob");
         }
@@ -80,16 +80,16 @@ public class SshHostKey {
         if (!Ecdsa.ValidPublicKey(point, 65)) {
             throw new SshException(SshError.Malformed, "ECDSA public point is not on the curve");
         }
-        SshHostKey key = new SshHostKey();
-        key.algorithm = algorithm;
-        key.curveName = curve;
-        key.point = point;
-        key.blob = blob;
+        SshHostKey? key = new SshHostKey();
+        key!.algorithm = algorithm;
+        key!.curveName = curve;
+        key!.point = point;
+        key!.blob = blob;
         return key;
     }
 
     // 从 32 字节私钥造一个主机密钥（服务端用）。
-    public static SshHostKey FromPrivate(byte[] privateKey) {
+    public static SshHostKey? FromPrivate(byte[] privateKey) {
         if (privateKey == null || privateKey.Length != 32) {
             throw new SshException(SshError.Internal, "invalid ECDSA private key length");
         }
@@ -109,7 +109,7 @@ public class SshHostKey {
     }
 
     // OpenSSH 口径的指纹：SHA256:<base64 去补位>。
-    public static string Fingerprint(byte[] blob) {
+    public static string? Fingerprint(byte[] blob) {
         if (blob == null) {
             throw new SshException(SshError.Internal, "cannot fingerprint a null blob");
         }
@@ -124,7 +124,7 @@ public class SshHostKey {
     }
 
     // 对消息（交换哈希）签名，返回 SSH 签名 blob。
-    public byte[] Sign(byte[] message) {
+    public byte[]? Sign(byte[] message) {
         if (this.privateKey == null) {
             throw new SshException(SshError.Internal, "host key has no private key");
         }
@@ -155,7 +155,7 @@ public class SshHostKey {
     }
 
     // RFC 4251 §5 规范正整数 mpint：禁止冗余前导 0x00、零值、负值与超长标量。
-    private static byte[] ReadCanonicalPositiveMpint(SshReader r, int maxMagBytes) {
+    private static byte[]? ReadCanonicalPositiveMpint(SshReader r, int maxMagBytes) {
         byte[] raw = r.ReadString();
         if (raw == null || raw.Length == 0) { return null; }
         int b0 = raw[0] & 255;
@@ -184,18 +184,18 @@ public class SshHostKey {
         if (hostKeyBlob.Length == 0 || message.Length == 0 || signatureBlob.Length == 0) {
             return false;
         }
-        SshHostKey key = null;
+        SshHostKey? key = null;
         try {
             key = SshHostKey.Parse(hostKeyBlob);
         } catch (SshException ex) {
             return false;
         }
-        byte[] rBytes = null;
-        byte[] sBytes = null;
+        byte[]? rBytes = null;
+        byte[]? sBytes = null;
         try {
             SshReader r = new SshReader(signatureBlob);
             string algorithm = r.ReadText();
-            if (algorithm != key.algorithm) {
+            if (algorithm != key!.algorithm) {
                 return false;
             }
             byte[] blob = r.ReadString();
@@ -226,8 +226,8 @@ public class SshHostKey {
         byte[] px = new byte[32];
         byte[] py = new byte[32];
         for (int i = 0; i < 32; i = i + 1) {
-            px[i] = key.point[1 + i];
-            py[i] = key.point[33 + i];
+            px[i] = key!.point[1 + i];
+            py[i] = key!.point[33 + i];
         }
         string msg = message;
         return Ecdsa.VerifySha256(msg, message.Length, der, outLen[0], px, py);

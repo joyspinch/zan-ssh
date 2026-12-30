@@ -11,8 +11,8 @@ namespace Zan.Ssh;
 // SSH 客户端连接选项（默认拒绝未知主机密钥）。
 public class SshOptions {
     public string softwareVersion;
-    public string knownHostsContent;
-    public string pinnedFingerprint;
+    public string? knownHostsContent;
+    public string? pinnedFingerprint;
     public bool acceptUnknownHostKey;
     public int connectTimeoutMs;
     public bool verbose;

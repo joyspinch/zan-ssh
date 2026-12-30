@@ -19,7 +19,7 @@ public class SshException : Exception {
     }
 
     // 带细节的构造：细节拼进消息（调用方要展示给人看时不必自己拼）。
-    public SshException(SshError error, string text, string detail) : base(SshException.Combine(text, detail)) {
+    public SshException(SshError error, string text, string? detail) : base(SshException.Combine(text, detail)) {
         this.error = error;
         this.disconnectReason = 0;
     }

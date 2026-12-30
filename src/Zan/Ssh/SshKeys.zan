@@ -31,7 +31,7 @@ public class SshKeys {
     // 就是 u32 长度 + 体）和 paramiko（`Message.add_mpint`）都把完整 mpint
     // 喂进哈希。少一个长度前缀，派生出来的密钥全不一样，症状是
     // "握手成功、第一个数据包解不开"——最难查的那种。
-    public static byte[] Derive(byte[] sharedSecret, byte[] exchangeHash,
+    public static byte[] Derive(byte[]? sharedSecret, byte[] exchangeHash,
                                 byte[] sessionId, int letter, int length) {
         if (length <= 0) {
             throw new SshException(SshError.Internal, "key length must be positive");
@@ -65,14 +65,14 @@ public class SshKeys {
     //
     // 用的是 SshWriter.WriteMpint——**和交换哈希里那一份是同一个编码器**。
     // 同一个"mpint"概念存在两套编码，是这类库里最难查的坑之一。
-    static byte[] MpintBytes(byte[] magnitude) {
+    static byte[] MpintBytes(byte[]? magnitude) {
         SshWriter w = new SshWriter(64);
         w.WriteMpint(magnitude);
         return w.ToArray();
     }
 
     // HASH(K || H || label || session_id)；label 为 null 时是 HASH(K || H || prev)。
-    static byte[] Hash(byte[] k, byte[] exchangeHash, byte[] label, byte[] tail) {
+    static byte[] Hash(byte[] k, byte[] exchangeHash, byte[]? label, byte[] tail) {
         SshWriter w = new SshWriter(256);
         w.WriteRaw(k);
         w.WriteRaw(exchangeHash);

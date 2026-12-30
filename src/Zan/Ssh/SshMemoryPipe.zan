@@ -17,7 +17,7 @@ public class SshMemoryPipe : SshBytePipe {
     // 我写给别人、别人从那里读。
     private BlockingQueue<SshPipeChunk> outbox;
     // 还没读完的半包。
-    private byte[] pending;
+    private byte[]? pending;
     private int pendingLen;
     private int pendingPos;
     private bool closed;
@@ -48,7 +48,7 @@ public class SshMemoryPipe : SshBytePipe {
             SshPipeChunk chunk = this.inbox.Dequeue();
             if (chunk == null || chunk.Bytes == null) { return 0; }
             this.pending = chunk.Bytes;
-            this.pendingLen = this.pending.Length;
+            this.pendingLen = this.pending!.Length;
             this.pendingPos = 0;
         }
         int n = this.pendingLen - this.pendingPos;

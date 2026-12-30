@@ -47,7 +47,7 @@ public class SshKex25519 {
         if (peerPublicKey == null || peerPublicKey.Length != SshKex25519.KeyLength) {
             throw new SshException(SshError.KexFailed, "invalid X25519 public key length");
         }
-        byte[] shared = null;
+        byte[]? shared = null;
         try {
             shared = Curve25519.DeriveSharedSecret(privateKey, peerPublicKey);
         } catch (ArgumentException ex) {
@@ -74,8 +74,8 @@ public class SshKex25519 {
     // "fake header: len+SSH2_MSG_KEXINIT"；paramiko 也把 cMSG_KEXINIT
     // 拼在最前面。只哈希字段不算消息号 → H 对不上 → 验签失败，
     // 而且**两边都这么写的时候自洽测试照样全绿**，只有真互通才暴露。
-    public static byte[] ExchangeHash(byte[] versionC, byte[] versionS,
-                                      byte[] kexInitC, byte[] kexInitS,
+    public static byte[] ExchangeHash(byte[]? versionC, byte[]? versionS,
+                                      byte[] kexInitC, byte[]? kexInitS,
                                       byte[] hostKey, byte[] publicC, byte[] publicS,
                                       byte[] sharedSecret) {
         SshWriter w = new SshWriter(512);
@@ -92,12 +92,12 @@ public class SshKex25519 {
     }
 
     // KEXINIT 参与交换哈希的字节：消息号字节 + 载荷。
-    public static byte[] WithMessageNumber(byte[] payload) {
+    public static byte[] WithMessageNumber(byte[]? payload) {
         if (payload == null) { payload = new byte[0]; }
-        byte[] outb = new byte[1 + payload.Length];
+        byte[] outb = new byte[1 + payload!.Length];
         outb[0] = (byte)SshMessage.KexInit;
-        if (payload.Length > 0) {
-            Buffer.BlockCopy(payload, 0, outb, 1, payload.Length);
+        if (payload!.Length > 0) {
+            Buffer.BlockCopy(payload, 0, outb, 1, payload!.Length);
         }
         return outb;
     }

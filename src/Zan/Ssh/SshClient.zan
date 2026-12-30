@@ -14,21 +14,21 @@ public class SshClient : IDisposable {
     public string user;
     public SshOptions options;
 
-    private TcpClient tcp;
-    private SshBytePipe pipe;
-    private SshPacketLayer packets;
+    private TcpClient? tcp;
+    private SshBytePipe? pipe;
+    private SshPacketLayer? packets;
     private byte[] readBuf;
     private int readLen;
     private int readPos;
-    private byte[] localVersion;
-    private byte[] remoteVersion;
+    private byte[]? localVersion;
+    private byte[]? remoteVersion;
     public string remoteSoftware;
-    private byte[] kexInitLocal;
-    private byte[] kexInitRemote;
-    public byte[] sessionId;
-    public SshHostKey peerHostKey;
-    public string negotiatedKex;
-    public string negotiatedHostKey;
+    private byte[]? kexInitLocal;
+    private byte[]? kexInitRemote;
+    public byte[]? sessionId;
+    public SshHostKey? peerHostKey;
+    public string? negotiatedKex;
+    public string? negotiatedHostKey;
     public string negotiatedCipher;
     private long localChannel;
     private long nextLocalChannel;
@@ -37,8 +37,8 @@ public class SshClient : IDisposable {
     private long remoteMaxPacket;
     private long windowConsumed;
     private Queue<byte[]> pending;
-    private byte[] sharedSecret;
-    private byte[] exchangeHash;
+    private byte[]? sharedSecret = new byte[0];
+    private byte[] exchangeHash = new byte[0];
     private bool strictKex;
     private bool kexCompleted;
 
@@ -116,9 +116,9 @@ public class SshClient : IDisposable {
         } else {
             this.tcp = TcpClient.Connect(this.host, this.port);
         }
-        if (this.tcp == null || !this.tcp.IsConnected()) {
+        if (this.tcp == null || !this.tcp!.IsConnected()) {
             if (this.tcp != null) {
-                this.tcp.Close();
+                this.tcp!.Close();
                 this.tcp = null;
             }
             throw new SshException(SshError.IoError, "cannot connect to SSH server",
@@ -138,11 +138,11 @@ public class SshClient : IDisposable {
     }
 
     public long OutgoingSeq() {
-        return this.packets != null ? this.packets.seqOut : 0L;
+        return this.packets != null ? this.packets!.seqOut : 0L;
     }
 
     public long IncomingSeq() {
-        return this.packets != null ? this.packets.seqIn : 0L;
+        return this.packets != null ? this.packets!.seqIn : 0L;
     }
 
     public void Handshake() {
@@ -154,7 +154,7 @@ public class SshClient : IDisposable {
         this.kexInitRemote = remotePayload;
         SshKexInit remote = SshKexInit.FromPayload(remotePayload);
         this.Negotiate(local, remote);
-        if (this.strictKex && !this.kexCompleted && this.packets.seqIn != 1L) {
+        if (this.strictKex && !this.kexCompleted && this.packets!.seqIn != 1L) {
             throw new SshException(SshError.UnexpectedMessage,
                 "strict kex requires KEXINIT as first packet");
         }
@@ -165,7 +165,7 @@ public class SshClient : IDisposable {
                 && remote.hostKeyAlgorithms[0] == this.negotiatedHostKey;
             if (!kexGuessed || !hkGuessed) {
                 // RFC 4253 §7.1: discard single wrong guessed KEX packet from peer.
-                byte[] _ignored = this.packets.Recv();
+                byte[] _ignored = this.packets!.Recv();
             }
         }
         this.RunKex();
@@ -175,7 +175,7 @@ public class SshClient : IDisposable {
     private void ExchangeVersions() {
         string ident = SshVersion.Build(this.options.softwareVersion);
         byte[] raw = Encoding.UTF8.GetBytes(ident);
-        this.pipe.WriteExact(raw, 0, raw.Length);
+        this.pipe!.WriteExact(raw, 0, raw.Length);
         this.localVersion = Encoding.UTF8.GetBytes(SshVersion.Prefix + this.options.softwareVersion);
 
         int guard = 0;
@@ -231,8 +231,8 @@ public class SshClient : IDisposable {
         if (this.negotiatedHostKey == null) {
             throw new SshException(SshError.NoCommonAlgorithm, "no common host key algorithm");
         }
-        string encC2S = SshNegotiation.Choose(local.encryptionC2S, remote.encryptionC2S);
-        string encS2C = SshNegotiation.Choose(local.encryptionS2C, remote.encryptionS2C);
+        string? encC2S = SshNegotiation.Choose(local.encryptionC2S, remote.encryptionC2S);
+        string? encS2C = SshNegotiation.Choose(local.encryptionS2C, remote.encryptionS2C);
         if (encC2S == null || encS2C == null) {
             throw new SshException(SshError.NoCommonAlgorithm, "no common encryption algorithm");
         }
@@ -249,8 +249,8 @@ public class SshClient : IDisposable {
         if (!isAeadS2C && SshNegotiation.Choose(local.macS2C, remote.macS2C) == null) {
             throw new SshException(SshError.NoCommonAlgorithm, "no common S2C MAC algorithm");
         }
-        string compC2S = SshNegotiation.Choose(local.compressionC2S, remote.compressionC2S);
-        string compS2C = SshNegotiation.Choose(local.compressionS2C, remote.compressionS2C);
+        string? compC2S = SshNegotiation.Choose(local.compressionC2S, remote.compressionC2S);
+        string? compS2C = SshNegotiation.Choose(local.compressionS2C, remote.compressionS2C);
         if (compC2S != "none" || compS2C != "none") {
             throw new SshException(SshError.Unsupported, "compression is not supported");
         }
@@ -279,7 +279,7 @@ public class SshClient : IDisposable {
             byte[] shared = SshKex25519.SharedSecret(privateKey, serverPublic);
             byte[] hash = SshKex25519.ExchangeHash(
                 this.localVersion, this.remoteVersion,
-                this.kexInitLocal, this.kexInitRemote,
+                this.kexInitLocal!, this.kexInitRemote,
                 hostKeyBlob, publicKey, serverPublic, shared);
 
             if (!SshHostKey.Verify(hostKeyBlob, hash, signature)) {
@@ -299,39 +299,39 @@ public class SshClient : IDisposable {
     private void SwitchToEncrypted() {
         this.SendMessage(SshMessage.NewKeys, new byte[0]);
         if (this.strictKex) {
-            this.packets.ResetSeqOut();
+            this.packets!.ResetSeqOut();
         }
         byte[] newKeysBody = this.RecvMessage(SshMessage.NewKeys);
         if (newKeysBody.Length != 0) {
             throw new SshException(SshError.Malformed, "non-empty SSH_MSG_NEWKEYS payload");
         }
         if (this.strictKex) {
-            this.packets.ResetSeqIn();
+            this.packets!.ResetSeqIn();
         }
 
-        byte[] ivC2S = SshKeys.Derive(this.sharedSecret, this.exchangeHash, this.sessionId, 65, 12);
-        byte[] ivS2C = SshKeys.Derive(this.sharedSecret, this.exchangeHash, this.sessionId, 66, 12);
-        byte[] keyC2S = SshKeys.Derive(this.sharedSecret, this.exchangeHash, this.sessionId, 67, 32);
-        byte[] keyS2C = SshKeys.Derive(this.sharedSecret, this.exchangeHash, this.sessionId, 68, 32);
+        byte[] ivC2S = SshKeys.Derive(this.sharedSecret, this.exchangeHash, this.sessionId!, 65, 12);
+        byte[] ivS2C = SshKeys.Derive(this.sharedSecret!, this.exchangeHash, this.sessionId!, 66, 12);
+        byte[] keyC2S = SshKeys.Derive(this.sharedSecret!, this.exchangeHash, this.sessionId!, 67, 32);
+        byte[] keyS2C = SshKeys.Derive(this.sharedSecret!, this.exchangeHash, this.sessionId!, 68, 32);
 
         SshCipherState outState = new SshCipherState();
         outState.Init(keyC2S, ivC2S);
         SshCipherState inState = new SshCipherState();
         inState.Init(keyS2C, ivS2C);
         if (this.sharedSecret != null) {
-            Buffer.Fill(this.sharedSecret, 0, this.sharedSecret.Length, (byte)0);
+            Buffer.Fill(this.sharedSecret, 0, this.sharedSecret!.Length, (byte)0);
             this.sharedSecret = null;
         }
         if (ivC2S != null) { Buffer.Fill(ivC2S, 0, ivC2S.Length, (byte)0); }
         if (ivS2C != null) { Buffer.Fill(ivS2C, 0, ivS2C.Length, (byte)0); }
-        this.packets.outCipher = outState;
-        this.packets.inCipher = inState;
+        this.packets!.outCipher = outState;
+        this.packets!.inCipher = inState;
         this.kexCompleted = true;
     }
 
     private void VerifyHostKey(byte[] hostKeyBlob) {
-        string fingerprint = SshHostKey.Fingerprint(hostKeyBlob);
-        if (this.options.pinnedFingerprint != null && this.options.pinnedFingerprint.Length > 0) {
+        string? fingerprint = SshHostKey.Fingerprint(hostKeyBlob);
+        if (this.options.pinnedFingerprint != null && this.options.pinnedFingerprint!.Length > 0) {
             if (this.options.pinnedFingerprint != fingerprint) {
                 throw new SshException(SshError.HostKeyMismatch,
                     "host key fingerprint mismatch", "expected " + this.options.pinnedFingerprint
@@ -339,7 +339,7 @@ public class SshClient : IDisposable {
             }
             return;
         }
-        if (this.options.knownHostsContent != null && this.options.knownHostsContent.Length > 0) {
+        if (this.options.knownHostsContent != null && this.options.knownHostsContent!.Length > 0) {
             SshKnownHosts known = SshKnownHosts.Parse(this.options.knownHostsContent);
             string result = known.Check(this.KnownHostName(), hostKeyBlob);
             if (result == SshKnownHosts.MatchKnown) { return; }
@@ -349,14 +349,14 @@ public class SshClient : IDisposable {
             }
             if (!this.options.acceptUnknownHostKey) {
                 throw new SshException(SshError.HostKeyUnknown,
-                    "unknown host key for " + this.KnownHostName(), fingerprint);
+                    "unknown host key for " + this.KnownHostName(), fingerprint!);
             }
             return;
         }
         if (!this.options.acceptUnknownHostKey) {
             throw new SshException(SshError.HostKeyUnknown,
                 "no host key policy configured (refusing to accept an unknown host key)",
-                fingerprint);
+                fingerprint!);
         }
     }
 
@@ -384,14 +384,14 @@ public class SshClient : IDisposable {
     }
 
     public bool AuthenticatePublicKey(byte[] privateKey) {
-        SshHostKey key = SshHostKey.FromPrivate(privateKey);
+        SshHostKey? key = SshHostKey.FromPrivate(privateKey);
         SshWriter probe = new SshWriter(256);
         probe.WriteText(this.user);
         probe.WriteText("ssh-connection");
         probe.WriteText("publickey");
         probe.WriteBool(false);
-        probe.WriteText(key.algorithm);
-        probe.WriteString(key.blob);
+        probe.WriteText(key!.algorithm);
+        probe.WriteString(key!.blob);
         this.SendMessage(SshMessage.UserAuthRequest, probe.ToArray());
 
         byte[] payload = this.RecvAnyAuthMessage();
@@ -409,30 +409,30 @@ public class SshClient : IDisposable {
         if (pk.Remaining() != 0) {
             throw new SshException(SshError.Malformed, "trailing bytes in SSH_MSG_USERAUTH_PK_OK");
         }
-        if (signedAlg != key.algorithm || !SshClient.BytesEqual(signedKeyBlob, key.blob)) {
+        if (signedAlg != key!.algorithm || !SshClient.BytesEqual(signedKeyBlob, key!.blob)) {
             throw new SshException(SshError.UnexpectedMessage,
                 "server PK_OK algorithm or key blob mismatch");
         }
         // RFC 4252 §7: session_id || SSH_MSG_USERAUTH_REQUEST || user || "ssh-connection" || "publickey" || TRUE || alg || keyBlob
         SshWriter signed2 = new SshWriter(512);
-        signed2.WriteString(this.sessionId);
+        signed2.WriteString(this.sessionId!);
         signed2.WriteByte(SshMessage.UserAuthRequest);
         signed2.WriteText(this.user);
         signed2.WriteText("ssh-connection");
         signed2.WriteText("publickey");
         signed2.WriteBool(true);
-        signed2.WriteText(key.algorithm);
-        signed2.WriteString(key.blob);
-        byte[] signature = key.Sign(signed2.ToArray());
+        signed2.WriteText(key!.algorithm);
+        signed2.WriteString(key!!.blob);
+        byte[]? signature = key!.Sign(signed2.ToArray());
 
         SshWriter real = new SshWriter(512);
         real.WriteText(this.user);
         real.WriteText("ssh-connection");
         real.WriteText("publickey");
         real.WriteBool(true);
-        real.WriteText(key.algorithm);
-        real.WriteString(key.blob);
-        real.WriteString(signature);
+        real.WriteText(key!.algorithm);
+        real.WriteString(key!!.blob);
+        real.WriteString(signature!);
         this.SendMessage(SshMessage.UserAuthRequest, real.ToArray());
         return this.WaitAuthResult();
     }
@@ -449,15 +449,15 @@ public class SshClient : IDisposable {
             SshMessage.Name(message));
     }
 
-    private static void ThrowDisconnect(byte[] payload, string reasonLabel) {
-        SshReader r = new SshReader(payload, 1, payload.Length - 1);
+    private static void ThrowDisconnect(byte[]? payload, string reasonLabel) {
+        SshReader r = new SshReader(payload, 1, payload!.Length - 1);
         r.ReadU32();
         throw new SshException(SshError.Disconnected, reasonLabel, r.ReadText());
     }
 
     private byte[] RecvAnyAuthMessage() {
         while (true) {
-            byte[] payload = this.packets.Recv();
+            byte[] payload = this.packets!.Recv();
             if (payload == null || payload.Length == 0) {
                 throw new SshException(SshError.Malformed, "empty SSH packet payload");
             }
@@ -506,7 +506,7 @@ public class SshClient : IDisposable {
         this.SendChannelIdMsg(SshMessage.ChannelClose);
     }
 
-    private static bool BytesEqual(byte[] a, byte[] b) {
+    private static bool BytesEqual(byte[] a, byte[]? b) {
         if (a == null || b == null || a.Length != b.Length) { return false; }
         for (int i = 0; i < a.Length; i = i + 1) {
             if ((a[i] & 255) != (b[i] & 255)) { return false; }
@@ -514,15 +514,15 @@ public class SshClient : IDisposable {
         return true;
     }
 
-    private static bool IsStaleChannelMessage(int message, byte[] payload, long expectedLocalChannel) {
+    private static bool IsStaleChannelMessage(int message, byte[]? payload, long expectedLocalChannel) {
         if (message != SshMessage.ChannelEof && message != SshMessage.ChannelClose
             && message != SshMessage.ChannelWindowAdjust && message != SshMessage.ChannelData
             && message != SshMessage.ChannelExtendedData && message != SshMessage.ChannelRequest
             && message != SshMessage.ChannelSuccess && message != SshMessage.ChannelFailure) {
             return false;
         }
-        if (payload.Length < 5) { return false; }
-        SshReader cr = new SshReader(payload, 1, payload.Length - 1);
+        if (payload!.Length < 5) { return false; }
+        SshReader cr = new SshReader(payload, 1, payload!.Length - 1);
         long recipient = cr.ReadU32();
         return recipient != expectedLocalChannel;
     }
@@ -537,9 +537,9 @@ public class SshClient : IDisposable {
         w.WriteU32(2097152);
         w.WriteU32(32768);
         this.SendMessage(SshMessage.ChannelOpen, w.ToArray());
-        byte[] payload = null;
+        byte[]? payload = null;
         int message = 0;
-        SshReader r = null;
+        SshReader? r = null;
         while (true) {
             payload = this.NextMessage();
             message = payload[0] & 255;
@@ -551,7 +551,7 @@ public class SshClient : IDisposable {
             if (SshClient.IsStaleChannelMessage(message, payload, this.localChannel)) {
                 continue;
             }
-            r = new SshReader(payload, 1, payload.Length - 1);
+            r = new SshReader(payload, 1, payload!.Length - 1);
             if (message == SshMessage.ChannelOpenFailure) {
                 long recipFail = r.ReadU32();
                 if (recipFail != this.localChannel) { continue; }
@@ -566,9 +566,9 @@ public class SshClient : IDisposable {
             throw new SshException(SshError.UnexpectedMessage, "unexpected reply to channel open",
                 SshMessage.Name(message));
         }
-        this.remoteChannel = r.ReadU32();
-        this.remoteWindow = r.ReadU32();
-        this.remoteMaxPacket = r.ReadU32();
+        this.remoteChannel = r!.ReadU32();
+        this.remoteWindow = r!.ReadU32();
+        this.remoteMaxPacket = r!.ReadU32();
     }
 
     // 先将早于 CHANNEL_SUCCESS 到达的数据暂存到受限局部列表，确认成功后再前置回 pending。
@@ -711,23 +711,23 @@ public class SshClient : IDisposable {
     }
 
     private byte[] NextMessage() {
-        byte[] payload = this.pending.Count() > 0 ? this.pending.Dequeue() : this.packets.Recv();
+        byte[] payload = this.pending.Count() > 0 ? this.pending.Dequeue() : this.packets!.Recv();
         if (payload == null || payload.Length == 0) {
             throw new SshException(SshError.Malformed, "empty SSH packet payload");
         }
         return payload;
     }
 
-    private void SendMessage(int message, byte[] payload) {
-        byte[] full = new byte[1 + payload.Length];
+    private void SendMessage(int message, byte[]? payload) {
+        byte[] full = new byte[1 + payload!.Length];
         full[0] = (byte)(message & 255);
-        if (payload.Length > 0) { Buffer.BlockCopy(payload, 0, full, 1, payload.Length); }
-        this.packets.Send(full);
+        if (payload!.Length > 0) { Buffer.BlockCopy(payload, 0, full, 1, payload!.Length); }
+        this.packets!.Send(full);
     }
 
     private byte[] RecvMessage(int expected) {
         while (true) {
-            byte[] payload = this.packets.Recv();
+            byte[] payload = this.packets!.Recv();
             if (payload == null || payload.Length == 0) {
                 throw new SshException(SshError.Malformed, "empty SSH packet payload");
             }
@@ -757,7 +757,7 @@ public class SshClient : IDisposable {
         byte[] one = new byte[1];
         int maxRaw = SshVersion.MaxLength + 1;
         while (true) {
-            int n = this.pipe.Read(one, 0, 1);
+            int n = this.pipe!.Read(one, 0, 1);
             if (n <= 0) {
                 throw new SshException(SshError.IoError, "connection closed during version exchange");
             }
@@ -784,12 +784,12 @@ public class SshClient : IDisposable {
         this.remoteChannel = 0;
         this.windowConsumed = 0;
         if (this.pipe != null) {
-            this.pipe.Close();
+            this.pipe!.Close();
             this.pipe = null;
             this.tcp = null;
         }
         if (this.tcp != null) {
-            this.tcp.Close();
+            this.tcp!.Close();
             this.tcp = null;
         }
     }
